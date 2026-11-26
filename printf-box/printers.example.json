@@ -1,0 +1,11 @@
+{
+  "backend": "dryrun",
+  "data_dir": "./data",
+  "listen": "0.0.0.0:8631",
+  "cover_sheet": true,
+  "printers": [
+    {"name": "bw_laser_1", "cups_queue": "HP_LaserJet_M1005", "color": false, "duplex": true,  "papers": ["A4"], "ppm": 20},
+    {"name": "bw_laser_2", "cups_queue": "Canon_LBP2900",     "color": false, "duplex": false, "papers": ["A4"], "ppm": 14},
+    {"name": "color_ink",  "cups_queue": "Epson_L3250",       "color": true,  "duplex": false, "papers": ["A4", "A3"], "ppm": 8}
+  ]
+}

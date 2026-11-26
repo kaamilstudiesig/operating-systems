@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>printf-box counter</title>
+<style>
+  :root { --bg:#f6f6f3; --card:#fff; --ink:#1b1b1b; --muted:#6b6b6b; --line:#e2e2dc;
+          --ok:#1f7a3d; --warn:#a35b00; --bad:#b3261e; --accent:#2b4acb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#141414; --card:#1e1e1e; --ink:#eee; --muted:#9a9a9a; --line:#2e2e2e;
+            --ok:#5cc27e; --warn:#e0a24a; --bad:#f07167; --accent:#8ea2ff; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; gap:12px; align-items:center; padding:12px 16px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0 auto 0 0; }
+  .printer { font-size:13px; padding:4px 10px; border-radius:99px; border:1px solid var(--line); background:var(--card); }
+  .printer.off { color:var(--bad); border-color:var(--bad); }
+  main { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:16px; padding:16px; }
+  section h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 8px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:10px; }
+  .code { font:700 26px ui-monospace, monospace; letter-spacing:.08em; }
+  .name { font-weight:600; }
+  .meta { color:var(--muted); font-size:13px; }
+  .todo { color:var(--warn); font-weight:600; font-size:14px; margin-top:4px; }
+  .err { color:var(--bad); font-size:13px; margin-top:4px; }
+  button { font:inherit; padding:6px 12px; margin:8px 6px 0 0; border-radius:8px; border:1px solid var(--line);
+           background:var(--bg); color:var(--ink); cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  details { padding:0 16px 16px; }
+  form { display:grid; gap:8px; max-width:420px; }
+  input, select { font:inherit; padding:6px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); }
+</style>
+</head>
+<body>
+<header><h1>printf-box</h1><span id="printers"></span></header>
+<main>
+  <section><h2>Queued</h2><div id="queued"></div></section>
+  <section><h2>Printing</h2><div id="printing"></div></section>
+  <section><h2>Needs finishing</h2><div id="finishing"></div></section>
+  <section><h2>Ready for pickup</h2><div id="ready"></div></section>
+  <section><h2>Problems</h2><div id="failed"></div></section>
+</main>
+<details>
+  <summary>Walk-in order (student hands over a pen drive)</summary>
+  <form id="walkin">
+    <input name="name" placeholder="Name" required>
+    <input name="phone" placeholder="Phone">
+    <input name="file" type="file" multiple required>
+    <label><input type="number" name="copies" value="1" min="1" style="width:5em"> copies</label>
+    <label><input type="checkbox" name="color" value="1"> colour</label>
+    <label><input type="checkbox" name="duplex" value="1"> double-sided</label>
+    <select name="paper"><option>A4</option><option>A3</option></select>
+    <select name="binding"><option value="none">no binding</option><option value="staple">staple</option>
+      <option value="spiral">spiral</option><option value="soft">soft bind</option><option value="hard">hard bind</option></select>
+    <input name="page_range" placeholder="pages e.g. 1-10,15 (blank = all)">
+    <input name="notes" placeholder="notes (transparent cover, etc.)">
+    <button class="primary">Add to queue</button>
+  </form>
+</details>
+<script>
+const ACTIONS = { finishing:[["finished","Done, move to pickup"]], ready:[["collected","Collected"]],
+                  failed:[["retry","Retry"]], queued:[["cancel","Cancel"]], printing:[["cancel","Cancel"]] };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function card(o) {
+  const op = o.options, todo = [];
+  if (op.binding !== "none") todo.push(op.binding + " binding");
+  if (op.notes) todo.push(op.notes);
+  const btns = (ACTIONS[o.status]||[]).map(([a,l]) =>
+    `<button class="${a==='finished'||a==='collected'?'primary':''}" onclick="act(${o.id},'${a}')">${l}</button>`).join("");
+  return `<div class="card"><div class="code">${esc(o.code)}</div>
+    <div class="name">${esc(o.customer_name)} <span class="meta">${esc(o.customer_phone)}</span></div>
+    <div class="meta">${o.pages}p × ${op.copies} · ${op.color?"colour":"B/W"} · ${op.duplex?"2-sided":"1-sided"} · ${op.paper}
+      ${o.printer?" · "+esc(o.printer):""} · ${o.sheets_total} sheets</div>
+    ${todo.length?`<div class="todo">${esc(todo.join(" · "))}</div>`:""}
+    ${o.error?`<div class="err">${esc(o.error)}</div>`:""}${btns}</div>`;
+}
+async function act(id, action) {
+  const r = await fetch(`/api/orders/${id}/action`, {method:"POST", body: JSON.stringify({action})});
+  if (!r.ok) alert((await r.json()).error);
+  refresh();
+}
+async function refresh() {
+  try {
+    const [orders, printers] = await Promise.all([fetch("/api/orders?status=queued,printing,finishing,ready,failed").then(r=>r.json()),
+                                                   fetch("/api/printers").then(r=>r.json())]);
+    for (const s of ["queued","printing","finishing","ready","failed"])
+      document.getElementById(s).innerHTML = orders.filter(o=>o.status===s).map(card).join("") || '<div class="meta">—</div>';
+    document.getElementById("printers").innerHTML = printers.map(p =>
+      `<span class="printer ${p.online?"":"off"}" title="${esc(p.status)}">${esc(p.name)} · ${p.queued_sheets} sheets</span>`).join(" ");
+  } catch (e) { console.error(e); }
+}
+document.getElementById("walkin").addEventListener("submit", async e => {
+  e.preventDefault();
+  const r = await fetch("/api/orders", {method:"POST", body:new FormData(e.target)});
+  const j = await r.json();
+  if (!r.ok) return alert(j.error);
+  e.target.reset(); refresh();
+});
+refresh(); setInterval(refresh, 2000);
+</script>
+</body>
+</html>
